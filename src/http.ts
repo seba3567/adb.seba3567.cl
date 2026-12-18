@@ -202,6 +202,15 @@ export function createAdbHandler(
 		}
 	}
 
+	function requireWritable(): void {
+		if (!service.readOnly) return;
+		throw new HttpError(
+			'read_only',
+			'ADB_READ_ONLY is active: control operations are blocked.',
+			403,
+		);
+	}
+
 	function requireRead(req: Request): void {
 		if (protectReads) requireControl(req);
 	}
@@ -359,6 +368,7 @@ export function createAdbHandler(
 					if (method !== 'POST')
 						throw new HttpError('method_not_allowed', 'Use POST.', 405);
 					requireControl(req);
+					requireWritable();
 					const body = await readJson(req, maxJsonBytes);
 					const command = strField(body, 'command');
 					const result = await service.shell(serial, command);
@@ -369,6 +379,7 @@ export function createAdbHandler(
 					if (method !== 'POST')
 						throw new HttpError('method_not_allowed', 'Use POST.', 405);
 					requireControl(req);
+					requireWritable();
 					const body = await readJson(req, maxJsonBytes);
 					const mode = strField(body, 'mode', 'system') as RebootMode;
 					const result = await service.reboot(serial, mode);
@@ -379,6 +390,7 @@ export function createAdbHandler(
 					if (method !== 'POST')
 						throw new HttpError('method_not_allowed', 'Use POST.', 405);
 					requireControl(req);
+					requireWritable();
 					const body = await readJson(req, maxJsonBytes);
 					const port = intField(body, 'port', 5555);
 					const result = await service.tcpip(serial, port);
@@ -389,6 +401,7 @@ export function createAdbHandler(
 					if (method !== 'POST')
 						throw new HttpError('method_not_allowed', 'Use POST.', 405);
 					requireControl(req);
+					requireWritable();
 					const contentType = req.headers.get('content-type') ?? '';
 					if (!contentType.toLowerCase().includes('multipart/form-data')) {
 						throw new HttpError(
@@ -464,6 +477,7 @@ export function createAdbHandler(
 					if (method !== 'POST')
 						throw new HttpError('method_not_allowed', 'Use POST.', 405);
 					requireControl(req);
+					requireWritable();
 					const body = await readJson(req, maxJsonBytes);
 					const pkg = strField(body, 'package');
 					const action = strField(body, 'action') as PackageAction;
@@ -476,6 +490,7 @@ export function createAdbHandler(
 				if (method !== 'POST')
 					throw new HttpError('method_not_allowed', 'Use POST.', 405);
 				requireControl(req);
+				requireWritable();
 				const body = await readJson(req, maxJsonBytes);
 				const host = strField(body, 'host');
 				const port = intField(body, 'port', 5555);
@@ -487,6 +502,7 @@ export function createAdbHandler(
 				if (method !== 'POST')
 					throw new HttpError('method_not_allowed', 'Use POST.', 405);
 				requireControl(req);
+				requireWritable();
 				const body = await readJson(req, maxJsonBytes);
 				const host = strField(body, 'host');
 				const port = intField(body, 'port', 0);
@@ -499,6 +515,7 @@ export function createAdbHandler(
 				if (method !== 'POST')
 					throw new HttpError('method_not_allowed', 'Use POST.', 405);
 				requireControl(req);
+				requireWritable();
 				const body = await readJson(req, maxJsonBytes);
 				const target =
 					typeof body.target === 'string' && body.target.trim() !== ''
@@ -511,7 +528,9 @@ export function createAdbHandler(
 			return errorResponse('not_found', 'Unknown ADB endpoint.', 404);
 		} catch (err) {
 			if (err instanceof HttpError) {
-				return errorResponse(err.code, err.message, err.status);
+				const headers: Record<string, string> =
+					err.code === 'unauthorized' ? { 'X-Auth-Failed': '1' } : {};
+				return errorResponse(err.code, err.message, err.status, headers);
 			}
 			if (err instanceof AdbError) {
 				return errorResponse(err.code, err.message, err.status);

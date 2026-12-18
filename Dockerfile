@@ -10,6 +10,7 @@ COPY package.json tsconfig.json biome.json ./
 RUN bun install --production
 
 COPY src ./src
+COPY api.schema.json ./api.schema.json
 
 RUN mkdir -p /app/public /app/var \
 	&& chown -R bun:bun /app

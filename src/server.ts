@@ -235,9 +235,14 @@ export function createAdbServer(options: AdbServerOptions = {}) {
 						}
 					} else {
 						const adbResponse = await adbHandler(req);
-						if (adbResponse && adbResponse.status === 403 && cfg.token) {
-							// Rate limit separado para intentos de token inválido.
+						if (
+							adbResponse?.headers.get('x-auth-failed') === '1' &&
+							cfg.token
+						) {
+							// Solo los fallos reales de token cuentan para el limiter;
+							// un 403 por read_only o CSRF no bloquea al usuario legítimo.
 							authFailLimiter.check(ip);
+							adbResponse.headers.delete('x-auth-failed');
 						}
 						response =
 							adbResponse ??
