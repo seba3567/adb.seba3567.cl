@@ -207,15 +207,11 @@ impl Engine {
             return false;
         }
         let tag_filter = &filter.tag[..filter.tag_len as usize];
-        if !tag_filter.is_empty() && !contains_ci(entry.tag(), tag_filter) {
-            return false;
-        }
+        let tag_ok = tag_filter.is_empty() || contains_ci(entry.tag(), tag_filter);
         let query = &filter.query[..filter.query_len as usize];
-        if !query.is_empty() && !contains_ci(entry.msg(), query) && !contains_ci(entry.tag(), query)
-        {
-            return false;
-        }
-        true
+        let query_ok =
+            query.is_empty() || contains_ci(entry.msg(), query) || contains_ci(entry.tag(), query);
+        tag_ok && query_ok
     }
 
     /// Recalcula indice de coincidencias + histograma solo si el filtro o
