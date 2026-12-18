@@ -38,6 +38,13 @@ export type DaemonConfig = {
 	maxConcurrentLogcat: number;
 	devicesCacheTtlMs: number;
 	versionCacheTtlMs: number;
+	readOnly: boolean;
+	maxBackupBytes: number;
+	backupTimeoutMs: number;
+	maxConcurrentCommands: number;
+	infoCacheTtlMs: number;
+	queryCacheTtlMs: number;
+	authFailMax: number;
 };
 
 type Env = Record<string, string | undefined>;
@@ -74,6 +81,7 @@ export function loadConfig(
 	const maxApkMb = int(env, 'ADB_MAX_APK_MB', 256, 1, 2048);
 	const maxJsonKb = int(env, 'ADB_MAX_JSON_KB', 64, 4, 1024);
 	const maxOutputKb = int(env, 'ADB_MAX_OUTPUT_KB', 256, 16, 4096);
+	const maxBackupMb = int(env, 'ADB_MAX_BACKUP_MB', 2048, 1, 16384);
 
 	return {
 		port: int(env, 'ADB_PORT', 3002, 1, 65535),
@@ -103,6 +111,19 @@ export function loadConfig(
 		maxConcurrentLogcat: int(env, 'ADB_MAX_LOGCAT_STREAMS', 16, 1, 512),
 		devicesCacheTtlMs: int(env, 'ADB_DEVICES_TTL_MS', 750, 0, 10_000),
 		versionCacheTtlMs: int(env, 'ADB_VERSION_TTL_MS', 30_000, 0, 300_000),
+		readOnly: bool(env, 'ADB_READ_ONLY', false),
+		maxBackupBytes: maxBackupMb * 1024 * 1024,
+		backupTimeoutMs: int(
+			env,
+			'ADB_BACKUP_TIMEOUT_MS',
+			10 * 60_000,
+			10_000,
+			3_600_000,
+		),
+		maxConcurrentCommands: int(env, 'ADB_MAX_CONCURRENT_COMMANDS', 8, 1, 128),
+		infoCacheTtlMs: int(env, 'ADB_INFO_TTL_MS', 1500, 0, 60_000),
+		queryCacheTtlMs: int(env, 'ADB_QUERY_TTL_MS', 1500, 0, 60_000),
+		authFailMax: int(env, 'ADB_AUTH_FAIL_MAX', 12, 0, 10_000),
 	};
 }
 

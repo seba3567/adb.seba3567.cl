@@ -79,6 +79,28 @@ export type DisplayInfo = {
 	density: number | null;
 };
 
+export type BrandingInfo = {
+	/** Clave estable para que la UI elija tratamiento visual (samsung, google, xiaomi...). */
+	key: string;
+	name: string;
+	family: string | null;
+	manufacturer: string | null;
+	rawBrand: string | null;
+};
+
+export type BootloaderState = 'locked' | 'unlocked' | 'unknown';
+
+export type BootloaderInfo = {
+	state: BootloaderState;
+	locked: boolean | null;
+	unlockSupported: boolean | null;
+	unlockAllowed: boolean | null;
+	verifiedBoot: string | null;
+	deviceState: string | null;
+	/** Propiedad que decidió el estado (diagnóstico). */
+	evidence: string | null;
+};
+
 export type DeviceInfo = {
 	serial: string;
 	state: DeviceState;
@@ -86,6 +108,10 @@ export type DeviceInfo = {
 	model: string | null;
 	manufacturer: string | null;
 	device: string | null;
+	branding: BrandingInfo;
+	bootloader: BootloaderInfo;
+	/** Atajo: `bootloader.state === 'unlocked'`. Habilita las herramientas AOSP. */
+	aospUnlocked: boolean;
 	androidRelease: string | null;
 	sdk: number | null;
 	buildId: string | null;
@@ -169,4 +195,17 @@ export type ShellOptions = {
 
 export type InstallResult = ExecResult & {
 	success: boolean;
+};
+
+export type BackupKind = 'apps' | 'system' | 'config';
+
+export type BackupResult = {
+	kind: BackupKind;
+	filename: string;
+	contentType: string;
+	/** Tamaño en bytes del archivo a descargar. */
+	size: number;
+	stream: ReadableStream<Uint8Array>;
+	/** Avisos para el usuario (p. ej. confirmación en pantalla). */
+	notes: string[];
 };

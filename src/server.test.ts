@@ -252,6 +252,59 @@ describe('createAdbServer', () => {
 		).toThrow(/ADB_ACCESS_TOKEN/);
 	});
 
+	test('rate limit específico para intentos de token inválidos', async () => {
+		const server = start({ token: 'secret', authFailMax: 2 });
+		const base = `http://127.0.0.1:${server.port}`;
+		const payload = JSON.stringify({ command: 'echo hola' });
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const denied = await fetch(`${base}/api/adb/devices/ABC123/shell`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'x-adb-token': 'wrong',
+				},
+				body: payload,
+			});
+			expect(denied.status).toBe(403);
+		}
+		const blocked = await fetch(`${base}/api/adb/devices/ABC123/shell`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'x-adb-token': 'secret',
+			},
+			body: payload,
+		});
+		expect(blocked.status).toBe(429);
+		expect(await blocked.json()).toMatchObject({
+			code: 'too_many_auth_failures',
+		});
+		expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThanOrEqual(
+			1,
+		);
+		expect(blocked.headers.get('x-request-id')).toBeTruthy();
+	});
+
+	test('readOnly bloquea control con 403 read_only sin afectar lecturas', async () => {
+		const server = start({
+			readOnly: true,
+			service: new AdbService({
+				runner: new ServerFakeRunner(),
+				readOnly: true,
+			}),
+		});
+		const base = `http://127.0.0.1:${server.port}`;
+		const res = await fetch(`${base}/api/adb/devices/ABC123/shell`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ command: 'id' }),
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({ code: 'read_only' });
+		const read = await fetch(`${base}/api/adb/devices`);
+		expect(read.status).toBe(200);
+	});
+
 	test('sirve estáticos con fallback SPA y headers', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'adb-daemon-srv-'));
 		try {

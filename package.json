@@ -1,6 +1,6 @@
 {
 	"name": "adb-workbench-daemon",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Self-hosted Android Debug Bridge daemon: device inspection, shell, packages, screenshots, logcat streaming, AOSP catalog proxy and static frontend serving over HTTP.",
 	"license": "MIT",
 	"type": "module",
@@ -27,8 +27,12 @@
 	"files": [
 		"src",
 		"crates",
+		"api.schema.json",
 		"README.md",
 		"SECURITY.md",
+		"CONTRIBUTING.md",
+		"CHANGELOG.md",
+		"CODE_OF_CONDUCT.md",
 		"LICENSE",
 		".env.example"
 	],
@@ -38,8 +42,12 @@
 		"test": "bun test",
 		"check": "tsgo --noEmit -p tsconfig.json && biome check src",
 		"lint": "biome check src",
-		"wasm:test": "cargo test --manifest-path crates/logcat-core/Cargo.toml",
-		"wasm:build": "cargo build --release --target wasm32-unknown-unknown --manifest-path crates/logcat-core/Cargo.toml"
+		"format:check": "biome format src",
+		"audit": "bun audit",
+		"wasm:test": "cargo test --manifest-path crates/logcat-core/Cargo.toml --locked",
+		"wasm:build": "cargo build --release --target wasm32-unknown-unknown --manifest-path crates/logcat-core/Cargo.toml --locked",
+		"wasm:fmt": "cargo fmt --manifest-path crates/logcat-core/Cargo.toml -- --check",
+		"wasm:clippy": "cargo clippy --manifest-path crates/logcat-core/Cargo.toml --all-targets --locked -- -D warnings"
 	},
 	"dependencies": {
 		"js-yaml": "5.6.0"

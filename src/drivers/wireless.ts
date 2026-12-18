@@ -18,18 +18,28 @@ import {
 	assertTarget,
 } from '../validation.ts';
 
+type WirelessExecutor = (
+	args: string[],
+	opts?: { timeoutMs?: number; maxBytes?: number },
+) => Promise<ExecResult>;
+
 export class WirelessDriver {
+	private readonly execute: WirelessExecutor;
+
 	constructor(
-		private readonly runner: AdbRunner,
+		runner: AdbRunner,
 		private readonly tcpipTimeoutMs = 10_000,
-	) {}
+		execute?: WirelessExecutor,
+	) {
+		this.execute = execute ?? ((args, opts) => runner.run(args, opts));
+	}
 
 	async connect(hostInput: string, portInput = 5555): Promise<ConnectResult> {
 		const host = assertHost(hostInput);
 		const port = assertPort(portInput);
 		const target = `${host}:${port}`;
 
-		const result = await this.runner.run(['connect', target], {
+		const result = await this.execute(['connect', target], {
 			timeoutMs: 15_000,
 			maxBytes: 32 * 1024,
 		});
@@ -52,7 +62,7 @@ export class WirelessDriver {
 		const code = assertPairingCode(codeInput);
 		const target = `${host}:${port}`;
 
-		const result = await this.runner.run(['pair', target, code], {
+		const result = await this.execute(['pair', target, code], {
 			timeoutMs: 20_000,
 			maxBytes: 32 * 1024,
 		});
@@ -67,7 +77,7 @@ export class WirelessDriver {
 	async disconnect(targetInput?: string): Promise<DisconnectResult> {
 		const target = targetInput ? assertTarget(targetInput) : null;
 		const args = target ? ['disconnect', target] : ['disconnect'];
-		const result = await this.runner.run(args, {
+		const result = await this.execute(args, {
 			timeoutMs: 8_000,
 			maxBytes: 32 * 1024,
 		});
@@ -84,7 +94,7 @@ export class WirelessDriver {
 		const serial = assertSerial(serialInput);
 		const port = assertPort(portInput);
 
-		return this.runner.run(['-s', serial, 'tcpip', String(port)], {
+		return this.execute(['-s', serial, 'tcpip', String(port)], {
 			timeoutMs: this.tcpipTimeoutMs,
 			maxBytes: 32 * 1024,
 		});

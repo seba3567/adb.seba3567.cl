@@ -1,0 +1,27 @@
+services:
+  adb-daemon:
+    build: .
+    image: ghcr.io/seba3567/adb-daemon:latest
+    restart: unless-stopped
+    ports:
+      # Publica solo en loopback: expón el daemon detrás de nginx/Cloudflare.
+      - "127.0.0.1:3002:3002"
+    environment:
+      ADB_HOST: 0.0.0.0
+      ADB_PORT: 3002
+      ADB_ACCESS_TOKEN: ${ADB_ACCESS_TOKEN:?set ADB_ACCESS_TOKEN in .env or environment}
+      ADB_TRUST_PROXY: "1"
+      ADB_PROTECT_READS: "0"
+      ADB_READ_ONLY: "0"
+      ADB_STATIC_DIR: /app/public
+      ADB_UPLOADS_DIR: /app/var/adb-uploads
+      ADB_CACHE_DIR: /app/var/cache
+    volumes:
+      - adb-var:/app/var
+      # Opcional: build del frontend estático en ./public
+      # - ./public:/app/public:ro
+      # Opcional: USB dentro del contenedor (requiere reiniciar adb server)
+      # - /dev/bus/usb:/dev/bus/usb
+
+volumes:
+  adb-var:

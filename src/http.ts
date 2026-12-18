@@ -18,11 +18,12 @@
  */
 
 import { timingSafeEqual } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import { MultipartError, streamMultipartFile } from './multipart.ts';
 import {
 	BodyTooLargeError,
 	errorResponse,
 	jsonResponse as json,
-	limitRequestBody,
 	readTextLimited,
 } from './security.ts';
 import type { AdbService } from './service.ts';
@@ -232,6 +233,7 @@ export function createAdbHandler(
 						'GET /api/adb/devices/:serial/packages',
 						'GET /api/adb/devices/:serial/processes',
 						'GET /api/adb/devices/:serial/logcat',
+						'POST /api/adb/devices/:serial/backup',
 						'POST /api/adb/devices/:serial/shell',
 						'POST /api/adb/devices/:serial/reboot',
 						'POST /api/adb/devices/:serial/install',
@@ -395,12 +397,22 @@ export function createAdbHandler(
 							415,
 						);
 					}
-					// Margen para boundary/headers del multipart; el archivo
-					// en sí se valida además contra maxApkBytes.
-					const multipartLimit = maxApkBytes + 256 * 1024;
-					let form: FormData;
+					// El APK se escribe directo a disco mientras llega: no se
+					// junta en memoria aunque pese cientos de MB.
+					const uploadPath = await service.createUploadPath('apk');
 					try {
-						form = await limitRequestBody(req, multipartLimit).formData();
+						const file = await streamMultipartFile(req, {
+							fields: ['apk', 'file'],
+							destPath: uploadPath,
+							maxBytes: maxApkBytes,
+						});
+						const result = await service.installApkPath(
+							serial,
+							uploadPath,
+							file.filename,
+							file.size,
+						);
+						return json({ ...result, ok: result.success });
 					} catch (err) {
 						if (err instanceof BodyTooLargeError) {
 							throw new HttpError(
@@ -409,30 +421,39 @@ export function createAdbHandler(
 								413,
 							);
 						}
-						throw new HttpError(
-							'invalid_body',
-							'Malformed multipart body.',
-							400,
-						);
+						if (err instanceof MultipartError) {
+							throw new HttpError(
+								err.code,
+								err.message,
+								err.code === 'invalid_content_type' ? 415 : 400,
+							);
+						}
+						throw err;
+					} finally {
+						await rm(uploadPath, { force: true }).catch(() => undefined);
 					}
-					const entry = form.get('apk') ?? form.get('file');
-					if (!(entry instanceof File)) {
-						throw new HttpError(
-							'missing_file',
-							'Missing multipart file field "apk".',
-							400,
-						);
-					}
-					if (entry.size !== null && entry.size > maxApkBytes) {
-						throw new HttpError(
-							'file_too_large',
-							`APK exceeds the ${Math.round(maxApkBytes / (1024 * 1024))} MB limit.`,
-							413,
-						);
-					}
-					const bytes = new Uint8Array(await entry.arrayBuffer());
-					const result = await service.installApk(serial, bytes, entry.name);
-					return json({ ...result, ok: result.success });
+				}
+
+				if (segments.length === 3 && leaf === 'backup') {
+					if (method !== 'POST')
+						throw new HttpError('method_not_allowed', 'Use POST.', 405);
+					requireControl(req);
+					const body = await readJson(req, maxJsonBytes);
+					const kind = strField(body, 'kind', 'config');
+					const backup = await service.backup(serial, kind);
+					return new Response(backup.stream, {
+						status: 200,
+						headers: {
+							'Content-Type': backup.contentType,
+							'Content-Length': String(backup.size),
+							'Content-Disposition': `attachment; filename="${backup.filename}"`,
+							'Cache-Control': 'no-store',
+							'X-Content-Type-Options': 'nosniff',
+							'X-Backup-Notes': encodeURIComponent(
+								JSON.stringify(backup.notes),
+							),
+						},
+					});
 				}
 
 				if (

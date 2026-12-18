@@ -1,0 +1,132 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://adb.seba3567.cl/schemas/adb-workbench-api-v1.json",
+	"title": "ADB Workbench daemon API",
+	"description": "Contrato HTTP /api/adb/* consumido por apps/adb. Los tipos TypeScript del frontend y del daemon deben reflejar estas definiciones.",
+	"type": "object",
+	"$defs": {
+		"BrandingInfo": {
+			"type": "object",
+			"required": ["key", "name", "family", "manufacturer", "rawBrand"],
+			"properties": {
+				"key": { "type": "string" },
+				"name": { "type": "string" },
+				"family": { "type": ["string", "null"] },
+				"manufacturer": { "type": ["string", "null"] },
+				"rawBrand": { "type": ["string", "null"] }
+			}
+		},
+		"BootloaderInfo": {
+			"type": "object",
+			"required": [
+				"state",
+				"locked",
+				"unlockSupported",
+				"unlockAllowed",
+				"verifiedBoot",
+				"deviceState",
+				"evidence"
+			],
+			"properties": {
+				"state": { "enum": ["locked", "unlocked", "unknown"] },
+				"locked": { "type": ["boolean", "null"] },
+				"unlockSupported": { "type": ["boolean", "null"] },
+				"unlockAllowed": { "type": ["boolean", "null"] },
+				"verifiedBoot": { "type": ["string", "null"] },
+				"deviceState": { "type": ["string", "null"] },
+				"evidence": { "type": ["string", "null"] }
+			}
+		},
+		"DeviceInfo": {
+			"type": "object",
+			"required": [
+				"serial",
+				"state",
+				"transport",
+				"model",
+				"manufacturer",
+				"device",
+				"branding",
+				"bootloader",
+				"aospUnlocked",
+				"androidRelease",
+				"sdk",
+				"buildId",
+				"buildFingerprint",
+				"abi",
+				"soc",
+				"battery",
+				"storage",
+				"display",
+				"uptimeSeconds",
+				"collectedAt",
+				"warnings"
+			],
+			"properties": {
+				"serial": { "type": "string" },
+				"model": { "type": ["string", "null"] },
+				"manufacturer": { "type": ["string", "null"] },
+				"device": { "type": ["string", "null"] },
+				"branding": { "$ref": "#/$defs/BrandingInfo" },
+				"bootloader": { "$ref": "#/$defs/BootloaderInfo" },
+				"aospUnlocked": { "type": "boolean" },
+				"androidRelease": { "type": ["string", "null"] },
+				"sdk": { "type": ["integer", "null"] },
+				"collectedAt": { "type": "string", "format": "date-time" },
+				"warnings": { "type": "array", "items": { "type": "string" } }
+			}
+		},
+		"BackupKind": {
+			"enum": ["apps", "system", "config"]
+		},
+		"BackupRequest": {
+			"type": "object",
+			"required": ["kind"],
+			"properties": {
+				"kind": { "$ref": "#/$defs/BackupKind" }
+			}
+		},
+		"Error": {
+			"type": "object",
+			"required": ["ok", "code", "message"],
+			"properties": {
+				"ok": { "const": false },
+				"code": { "type": "string" },
+				"message": { "type": "string" }
+			}
+		}
+	},
+	"paths": {
+		"/api/adb/devices/{serial}": {
+			"get": {
+				"response": {
+					"200": {
+						"type": "object",
+						"required": ["ok", "device"],
+						"properties": {
+							"ok": { "const": true },
+							"device": { "$ref": "#/$defs/DeviceInfo" }
+						}
+					}
+				}
+			}
+		},
+		"/api/adb/devices/{serial}/backup": {
+			"post": {
+				"requestBody": { "$ref": "#/$defs/BackupRequest" },
+				"responses": {
+					"200": {
+						"description": "Archivo .ab (apps/system) o config .json.gz; notas en X-Backup-Notes (JSON URL-encoded).",
+						"headers": {
+							"Content-Disposition": { "type": "string" },
+							"Content-Type": { "type": "string" },
+							"X-Backup-Notes": { "type": "string" }
+						}
+					},
+					"403": { "$ref": "#/$defs/Error" },
+					"413": { "$ref": "#/$defs/Error" }
+				}
+			}
+		}
+	}
+}

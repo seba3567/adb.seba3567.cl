@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a new capability or improvement for the daemon or WASM engine.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do and what is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: API shape, CLI/env flag, UI behavior or engine change you have in mind.
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and compatibility considerations
+      description: Does it change the privileged surface, default binding, tokens, limits or the API schema?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - HTTP API / security
+        - Rust/WASM logcat engine
+        - Backup / device info
+        - Wireless / transport
+        - Docs / packaging / CI
+        - Other

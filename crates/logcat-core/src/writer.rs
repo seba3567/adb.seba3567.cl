@@ -1,4 +1,4 @@
-//! Escritura JSON manual sobre un buffer fijo, sin `std` ni `alloc`.
+//! Escritura JSON/binaria manual sobre un buffer fijo, sin `std` ni `alloc`.
 
 pub(crate) struct Writer<'a> {
     buf: &'a mut [u8],
@@ -28,6 +28,14 @@ impl<'a> Writer<'a> {
             self.buf[self.len..self.len + count].copy_from_slice(&bytes[..count]);
             self.len += count;
         }
+    }
+
+    pub(crate) fn u16(&mut self, value: u16) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    pub(crate) fn u32(&mut self, value: u32) {
+        self.bytes(&value.to_le_bytes());
     }
 
     pub(crate) fn u64(&mut self, value: u64) {
@@ -84,14 +92,14 @@ impl<'a> Writer<'a> {
                     i += 1;
                 }
                 _ => match utf8_seq_len(value, i) {
-                    // UTF-8 válido: se copia tal cual (acentos, emojis).
+                    // UTF-8 valido: se copia tal cual (acentos, emojis).
                     Some(len) => {
                         self.bytes(&value[i..i + len]);
                         i += len;
                     }
-                    // Byte inválido (p. ej. salida corrupta de adb): se
+                    // Byte invalido (p. ej. salida corrupta de adb): se
                     // reemplaza por U+FFFD escapado para garantizar que
-                    // el JSON de salida sea SIEMPRE UTF-8 válido.
+                    // el JSON de salida sea SIEMPRE UTF-8 valido.
                     None => {
                         self.bytes(b"\\ufffd");
                         i += 1;
@@ -100,6 +108,43 @@ impl<'a> Writer<'a> {
             }
         }
         self.push(b'"');
+    }
+
+    /// Largo en bytes de `value` despues de sanear UTF-8 invalido.
+    pub(crate) fn utf8_len(value: &[u8]) -> usize {
+        let mut total = 0usize;
+        let mut i = 0usize;
+        while i < value.len() {
+            match utf8_seq_len(value, i) {
+                Some(len) => {
+                    total += len;
+                    i += len;
+                }
+                None => {
+                    total += 3; // U+FFFD
+                    i += 1;
+                }
+            }
+        }
+        total
+    }
+
+    /// Escribe bytes ya saneados: las secuencias UTF-8 invalidas se
+    /// reemplazan por el caracter de reemplazo U+FFFD codificado.
+    pub(crate) fn sanitized_bytes(&mut self, value: &[u8]) {
+        let mut i = 0usize;
+        while i < value.len() {
+            match utf8_seq_len(value, i) {
+                Some(len) => {
+                    self.bytes(&value[i..i + len]);
+                    i += len;
+                }
+                None => {
+                    self.bytes(&[0xef, 0xbf, 0xbd]);
+                    i += 1;
+                }
+            }
+        }
     }
 }
 
@@ -110,6 +155,7 @@ fn is_cont(b: u8) -> bool {
 fn utf8_seq_len(value: &[u8], start: usize) -> Option<usize> {
     let b = *value.get(start)?;
     match b {
+        0x00..=0x7f => Some(1),
         0xc2..=0xdf => {
             if is_cont(*value.get(start + 1)?) {
                 Some(2)

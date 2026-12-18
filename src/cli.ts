@@ -120,6 +120,12 @@ async function main(): Promise<void> {
 		devicesCacheTtlMs: config.devicesCacheTtlMs,
 		versionCacheTtlMs: config.versionCacheTtlMs,
 		maxConcurrentLogcat: config.maxConcurrentLogcat,
+		readOnly: config.readOnly,
+		maxBackupBytes: config.maxBackupBytes,
+		backupTimeoutMs: config.backupTimeoutMs,
+		maxConcurrentCommands: config.maxConcurrentCommands,
+		infoCacheTtlMs: config.infoCacheTtlMs,
+		queryCacheTtlMs: config.queryCacheTtlMs,
 	});
 
 	const server = createAdbServer({ ...config, service });
@@ -137,6 +143,11 @@ async function main(): Promise<void> {
 	if (!config.apiOnly && !existsSync(config.staticDir)) {
 		console.warn(
 			`[adb-daemon] static dir does not exist yet: ${config.staticDir}`,
+		);
+	}
+	if (config.readOnly) {
+		console.log(
+			'[adb-daemon] ADB_READ_ONLY=1: shell, reboot, install, package actions y wireless bloqueados; lectura y backups permitidos.',
 		);
 	}
 	if (!config.token) {

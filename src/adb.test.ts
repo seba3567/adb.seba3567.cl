@@ -1,10 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { createAdbHandler } from './http.ts';
 import {
 	parseBattery,
+	parseBootloader,
+	parseBranding,
 	parseConnectOutput,
 	parseDevicesOutput,
 	parseDf,
@@ -268,6 +277,73 @@ u0_a45        5500     1       0      0 0                   0 Z webview zygote h
 		expect(legacy[0]).toMatchObject({ pid: 1, rssKb: 512, name: 'init' });
 		expect(parsePsOutput('')).toEqual([]);
 	});
+
+	test('parseBranding detecta marcas y familias sin depender del modelo exacto', () => {
+		expect(
+			parseBranding({
+				'ro.product.brand': 'samsung',
+				'ro.product.manufacturer': 'samsung',
+				'ro.product.model': 'SM-S928B',
+			}),
+		).toMatchObject({ key: 'samsung', name: 'Samsung', family: 'Galaxy' });
+		expect(
+			parseBranding({
+				'ro.product.brand': 'Redmi',
+				'ro.product.manufacturer': 'Xiaomi',
+				'ro.product.model': '2312DRA50G',
+			}),
+		).toMatchObject({ key: 'redmi', name: 'Redmi', family: 'Xiaomi' });
+		expect(
+			parseBranding({
+				'ro.product.brand': 'google',
+				'ro.product.model': 'Pixel 8 Pro',
+			}),
+		).toMatchObject({ key: 'google', name: 'Google', family: 'Pixel' });
+		expect(
+			parseBranding({
+				'ro.product.brand': 'POCO',
+				'ro.product.manufacturer': 'Xiaomi',
+			}),
+		).toMatchObject({ key: 'poco', name: 'POCO' });
+		expect(
+			parseBranding({
+				'ro.product.brand': 'MarcaRara',
+				'ro.product.manufacturer': 'MarcaRara',
+			}),
+		).toMatchObject({ key: 'generic', name: 'MarcaRara' });
+	});
+
+	test('parseBootloader: locked/unlocked por flash.locked, vbmeta y verifiedbootstate', () => {
+		expect(
+			parseBootloader({
+				'ro.boot.flash.locked': '1',
+				'ro.boot.verifiedbootstate': 'green',
+			}),
+		).toMatchObject({
+			state: 'locked',
+			locked: true,
+			evidence: 'ro.boot.flash.locked',
+		});
+		expect(
+			parseBootloader({
+				'ro.boot.flash.locked': '0',
+				'ro.boot.verifiedbootstate': 'orange',
+			}),
+		).toMatchObject({ state: 'unlocked', locked: false });
+		expect(
+			parseBootloader({ 'ro.boot.vbmeta.device_state': 'unlocked' }),
+		).toMatchObject({ state: 'unlocked', locked: false });
+		expect(
+			parseBootloader({ 'ro.boot.verifiedbootstate': 'orange' }),
+		).toMatchObject({ state: 'unlocked', locked: false });
+		expect(
+			parseBootloader({ 'ro.boot.verifiedbootstate': 'yellow' }),
+		).toMatchObject({ state: 'locked', locked: true });
+		expect(parseBootloader({})).toMatchObject({
+			state: 'unknown',
+			locked: null,
+		});
+	});
 });
 
 describe('AdbService', () => {
@@ -304,6 +380,9 @@ describe('AdbService', () => {
 [ro.build.display.id]: [SP1A.210812.016]
 [ro.product.cpu.abi]: [arm64-v8a]
 [ro.soc.model]: [SM8250]
+[ro.product.brand]: [samsung]
+[ro.boot.flash.locked]: [1]
+[ro.boot.verifiedbootstate]: [green]
 `);
 			}
 			if (cmd === 'dumpsys battery') {
@@ -339,6 +418,196 @@ describe('AdbService', () => {
 		expect(info.storage.usePercent).toBe(40);
 		expect(info.display).toEqual({ width: 1440, height: 3040, density: 560 });
 		expect(info.warnings).toEqual([]);
+		expect(info.branding).toMatchObject({
+			key: 'samsung',
+			name: 'Samsung',
+			family: 'Galaxy',
+		});
+		expect(info.bootloader).toMatchObject({
+			state: 'locked',
+			locked: true,
+			verifiedBoot: 'green',
+		});
+		expect(info.aospUnlocked).toBe(false);
+	});
+
+	test('getDeviceInfo cachea ficha y comparte single-flight', async () => {
+		const runner = new FakeRunner((args) => {
+			if (args[0] === 'devices') {
+				return ok(
+					'List of devices attached\nR5CT device product:a model:SM_G973F device:b transport_id:1\n',
+				);
+			}
+			const cmd = args.slice(3).join(' ');
+			if (cmd === 'getprop') {
+				return ok(
+					'[ro.product.brand]: [google]\n[ro.product.model]: [Pixel 8]\n[ro.boot.flash.locked]: [0]\n',
+				);
+			}
+			return ok('');
+		});
+		const service = new AdbService({
+			runner,
+			infoCacheTtlMs: 60_000,
+			queryCacheTtlMs: 60_000,
+		});
+		const [a, b] = await Promise.all([
+			service.getDeviceInfo('R5CT'),
+			service.getDeviceInfo('R5CT'),
+		]);
+		expect(a.aospUnlocked).toBe(true);
+		expect(b.branding.key).toBe('google');
+		const getpropCalls = runner.calls.filter(
+			(call) => call.includes('shell') && call.at(-1) === 'getprop',
+		);
+		expect(getpropCalls).toHaveLength(1);
+		await service.getDeviceInfo('R5CT');
+		expect(
+			runner.calls.filter(
+				(call) => call.includes('shell') && call.at(-1) === 'getprop',
+			),
+		).toHaveLength(1);
+
+		await Promise.all([
+			service.listProcesses('R5CT'),
+			service.listProcesses('R5CT'),
+		]);
+		expect(runner.calls.filter((call) => call.includes('ps'))).toHaveLength(1);
+	});
+
+	test('semáforo limita comandos adb concurrentes', async () => {
+		let active = 0;
+		let peak = 0;
+		const runner = new FakeRunner(async (args) => {
+			if (args[0] === 'devices') return ok('List of devices attached\n');
+			active += 1;
+			peak = Math.max(peak, active);
+			await Bun.sleep(15);
+			active -= 1;
+			return ok('ok');
+		});
+		const service = new AdbService({ runner, maxConcurrentCommands: 2 });
+		await Promise.all([
+			service.shell('ABC', 'echo 1'),
+			service.shell('ABC', 'echo 2'),
+			service.shell('ABC', 'echo 3'),
+			service.shell('ABC', 'echo 4'),
+			service.shell('ABC', 'echo 5'),
+		]);
+		expect(peak).toBeLessThanOrEqual(2);
+		expect(peak).toBe(2);
+	});
+
+	test('readOnly bloquea control pero permite lectura y backup config', async () => {
+		const runner = new FakeRunner((args) => {
+			if (args[0] === 'devices') {
+				return ok(
+					'List of devices attached\nABC123 device product:a model:Pixel_5 device:redfin transport_id:1\n',
+				);
+			}
+			return ok('ok\n');
+		});
+		const service = new AdbService({ runner, readOnly: true });
+		await expect(service.shell('ABC123', 'id')).rejects.toMatchObject({
+			code: 'read_only',
+			status: 403,
+		});
+		await expect(service.reboot('ABC123')).rejects.toMatchObject({
+			code: 'read_only',
+		});
+		await expect(
+			service.packageAction('ABC123', 'com.foo.bar', 'clear'),
+		).rejects.toMatchObject({ code: 'read_only' });
+		await expect(service.connect('192.168.1.2', 5555)).rejects.toMatchObject({
+			code: 'read_only',
+		});
+		await expect(
+			service.installApk('ABC123', new Uint8Array([1]), 'app.apk'),
+		).rejects.toMatchObject({ code: 'read_only' });
+
+		expect((await service.listDevices())[0].serial).toBe('ABC123');
+		const backup = await service.backup('ABC123', 'config');
+		const bytes = new Uint8Array(
+			await new Response(backup.stream).arrayBuffer(),
+		);
+		const json = JSON.parse(gunzipSync(bytes).toString('utf8')) as {
+			schema: string;
+			sections: Record<string, unknown>;
+		};
+		expect(json.schema).toBe('adb-workbench-config-backup/1');
+		expect(Object.keys(json.sections)).toContain('settingsSecure');
+	});
+
+	test('backup apps usa adb backup -f y streamea el .ab borrando el temporal', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'adb-backup-'));
+		try {
+			const runner = new FakeRunner((args) => {
+				if (args[0] === 'devices') return ok('List of devices attached\n');
+				const fileIndex = args.indexOf('-f');
+				if (args.includes('backup') && fileIndex >= 0) {
+					writeFileSync(
+						args[fileIndex + 1],
+						'ANDROID BACKUP\n5\n1\nnone\ncontenido',
+					);
+					return ok(
+						'Now unlock your device and confirm the backup operation...\n',
+					);
+				}
+				return ok('ok');
+			});
+			const service = new AdbService({ runner, uploadsDir: dir });
+			const backup = await service.backup('ABC123', 'apps');
+			expect(backup.filename).toMatch(/^backup-ABC123-apps-.*\.ab$/);
+			expect(backup.size).toBeGreaterThan(10);
+			const callsBefore = runner.calls.filter((call) =>
+				call.includes('backup'),
+			);
+			expect(callsBefore).toHaveLength(1);
+			expect(callsBefore[0]).toEqual(
+				expect.arrayContaining(['-s', 'ABC123', 'backup', '-f']),
+			);
+			expect(callsBefore[0]).toContain('-apk');
+			expect(callsBefore[0]).toContain('-all');
+
+			const text = await new Response(backup.stream).text();
+			expect(text.startsWith('ANDROID BACKUP')).toBe(true);
+			await Bun.sleep(20);
+			expect(readdirSync(dir).filter((name) => name.endsWith('.ab'))).toEqual(
+				[],
+			);
+
+			const system = await service.backup('ABC123', 'system');
+			await new Response(system.stream).arrayBuffer();
+			const systemCall = runner.calls.filter((call) =>
+				call.includes('backup'),
+			)[1];
+			expect(systemCall).toContain('-system');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('cleanupTempUploads borra temporales viejos y conserva recientes', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'adb-clean-'));
+		try {
+			writeFileSync(join(dir, 'viejo.apk'), 'x');
+			writeFileSync(join(dir, 'nuevo.apk'), 'x');
+			writeFileSync(join(dir, 'otro.txt'), 'x');
+			const old = new Date(Date.now() - 24 * 60 * 60_000);
+			const { utimesSync } = await import('node:fs');
+			utimesSync(join(dir, 'viejo.apk'), old, old);
+			utimesSync(join(dir, 'otro.txt'), old, old);
+			const service = new AdbService({
+				runner: new FakeRunner(() => ok('')),
+				uploadsDir: dir,
+			});
+			expect(await service.cleanupTempUploads(60_000)).toBe(1);
+			expect(existsSync(join(dir, 'viejo.apk'))).toBe(false);
+			expect(existsSync(join(dir, 'nuevo.apk'))).toBe(true);
+			expect(existsSync(join(dir, 'otro.txt'))).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test('screenshot devuelve los bytes PNG y falla si no es PNG', async () => {
@@ -786,5 +1055,95 @@ describe('createAdbHandler', () => {
 		);
 		expect(res?.status).toBe(413);
 		expect(await res!.json()).toMatchObject({ code: 'file_too_large' });
+	});
+
+	test('install escribe el APK en streaming, lo instala y borra el temporal', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'adb-stream-install-'));
+		try {
+			const runner = new FakeRunner(() =>
+				ok('Performing Streamed Install\nSuccess\n'),
+			);
+			const service = new AdbService({ runner, uploadsDir: dir });
+			const handler = createAdbHandler(service, { token: 'secret' });
+			const form = new FormData();
+			form.set('nota', 'campo previo que el parser debe saltar');
+			form.set(
+				'apk',
+				new File([new Uint8Array([1, 2, 3, 4])], 'demo app.apk', {
+					type: 'application/vnd.android.package-archive',
+				}),
+			);
+			const res = await handler(
+				new Request('http://x/api/adb/devices/ABC123/install', {
+					method: 'POST',
+					headers: { 'x-adb-token': 'secret' },
+					body: form,
+				}),
+			);
+			expect(res?.status).toBe(200);
+			expect(await res!.json()).toMatchObject({ ok: true, success: true });
+			const installCall = runner.calls.find((call) => call.includes('install'));
+			expect(installCall).toBeTruthy();
+			const installedPath = installCall![installCall!.indexOf('-r') + 1];
+			expect(installedPath).toStartWith(dir);
+			expect(existsSync(installedPath)).toBe(false);
+			expect(readdirSync(dir)).toEqual([]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('backup config responde gzip con Content-Disposition y notas', async () => {
+		const runner = new FakeRunner(() => ok('linea=1\n'));
+		const handler = createAdbHandler(new AdbService({ runner }), {
+			token: 'secret',
+		});
+		const res = await handler(
+			new Request('http://x/api/adb/devices/ABC123/backup', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'x-adb-token': 'secret',
+				},
+				body: JSON.stringify({ kind: 'config' }),
+			}),
+		);
+		expect(res?.status).toBe(200);
+		expect(res?.headers.get('Content-Type')).toBe('application/gzip');
+		expect(res?.headers.get('Content-Disposition')).toContain('config-ABC123');
+		const notes = JSON.parse(
+			decodeURIComponent(res!.headers.get('X-Backup-Notes') ?? '[]'),
+		) as string[];
+		expect(notes.length).toBeGreaterThan(0);
+		const raw = new Uint8Array(await res!.arrayBuffer());
+		const json = JSON.parse(gunzipSync(raw).toString('utf8')) as {
+			serial: string;
+		};
+		expect(json.serial).toBe('ABC123');
+
+		const denied = await handler(
+			new Request('http://x/api/adb/devices/ABC123/backup', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ kind: 'config' }),
+			}),
+		);
+		expect(denied?.status).toBe(403);
+	});
+
+	test('readOnly responde 403 read_only en control', async () => {
+		const runner = new FakeRunner(() => ok('okay\n'));
+		const handler = createAdbHandler(
+			new AdbService({ runner, readOnly: true }),
+		);
+		const res = await handler(
+			new Request('http://x/api/adb/devices/ABC123/shell', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ command: 'id' }),
+			}),
+		);
+		expect(res?.status).toBe(403);
+		expect(await res!.json()).toMatchObject({ code: 'read_only' });
 	});
 });

@@ -10,6 +10,7 @@
  * paquete puede publicarse como repositorio aparte.
  */
 
+import { randomUUID } from 'node:crypto';
 import { parseAospCatalogYaml } from './aosp-catalog.ts';
 import {
 	assertSafeBinding,
@@ -113,7 +114,14 @@ export function createAdbServer(options: AdbServerOptions = {}) {
 			devicesCacheTtlMs: cfg.devicesCacheTtlMs,
 			versionCacheTtlMs: cfg.versionCacheTtlMs,
 			maxConcurrentLogcat: cfg.maxConcurrentLogcat,
+			readOnly: cfg.readOnly,
+			maxBackupBytes: cfg.maxBackupBytes,
+			backupTimeoutMs: cfg.backupTimeoutMs,
+			maxConcurrentCommands: cfg.maxConcurrentCommands,
+			infoCacheTtlMs: cfg.infoCacheTtlMs,
+			queryCacheTtlMs: cfg.queryCacheTtlMs,
 		});
+	void service.cleanupTempUploads().catch(() => undefined);
 
 	const adbHandler = createAdbHandler(service, {
 		token: cfg.token,
@@ -132,6 +140,10 @@ export function createAdbServer(options: AdbServerOptions = {}) {
 			});
 
 	const limiter = new RateLimiter(cfg.rateLimit.windowMs, cfg.rateLimit.max);
+	const authFailLimiter = new RateLimiter(
+		cfg.rateLimit.windowMs,
+		cfg.authFailMax,
+	);
 
 	return Bun.serve({
 		port: cfg.port,
@@ -141,22 +153,37 @@ export function createAdbServer(options: AdbServerOptions = {}) {
 			const started = performance.now();
 			const url = new URL(req.url);
 			const method = req.method.toUpperCase();
+			const requestId =
+				req.headers.get('x-request-id')?.slice(0, 64) || randomUUID();
 			let response: Response;
+			let ip = 'unknown';
 
 			try {
 				if (url.pathname.startsWith('/api/')) {
-					const ip = clientIp(
+					ip = clientIp(
 						req,
 						server.requestIP(req)?.address ?? null,
 						cfg.trustProxy,
 					);
 					const decision = limiter.check(ip);
+					const authBlocked =
+						url.pathname.startsWith('/api/adb') &&
+						cfg.authFailMax > 0 &&
+						!authFailLimiter.blocked(ip).allowed;
 					if (!decision.allowed) {
 						response = errorResponse(
 							'rate_limited',
 							'Too many requests.',
 							429,
 							{ 'Retry-After': String(decision.retryAfterSec) },
+						);
+					} else if (authBlocked) {
+						const retry = authFailLimiter.blocked(ip).retryAfterSec;
+						response = errorResponse(
+							'too_many_auth_failures',
+							'Too many failed authentication attempts. Try again later.',
+							429,
+							{ 'Retry-After': String(retry) },
 						);
 					} else if (url.pathname === '/api/health') {
 						if (method !== 'GET' && method !== 'HEAD') {
@@ -208,6 +235,10 @@ export function createAdbServer(options: AdbServerOptions = {}) {
 						}
 					} else {
 						const adbResponse = await adbHandler(req);
+						if (adbResponse && adbResponse.status === 403 && cfg.token) {
+							// Rate limit separado para intentos de token inválido.
+							authFailLimiter.check(ip);
+						}
 						response =
 							adbResponse ??
 							errorResponse('not_found', 'Unknown endpoint.', 404);
@@ -233,13 +264,24 @@ export function createAdbServer(options: AdbServerOptions = {}) {
 				response = errorResponse('internal', 'Internal error.', 500);
 			}
 
+			try {
+				response.headers.set('X-Request-Id', requestId);
+			} catch {
+				// headers inmutables (p. ej. Response de un fetch upstream)
+			}
+
 			if (
 				cfg.logRequests &&
 				!(url.pathname === '/api/health' && response.status === 200)
 			) {
 				const duration = Math.round(performance.now() - started);
+				const isControl =
+					url.pathname.startsWith('/api/adb') && method !== 'GET';
+				const prefix = isControl
+					? `[adb-daemon] audit requestId=${requestId}`
+					: '[adb-daemon]';
 				console.log(
-					`[adb-daemon] ${method} ${url.pathname} ${response.status} ${duration}ms`,
+					`${prefix} ${method} ${url.pathname} ${response.status} ${duration}ms`,
 				);
 			}
 

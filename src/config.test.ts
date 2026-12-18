@@ -10,6 +10,33 @@ describe('config', () => {
 		expect(cfg.aospUrl).toBe('');
 		expect(cfg.rateLimit.max).toBe(180);
 		expect(cfg.maxApkBytes).toBe(256 * 1024 * 1024);
+		expect(cfg.readOnly).toBe(false);
+		expect(cfg.maxBackupBytes).toBe(2048 * 1024 * 1024);
+		expect(cfg.maxConcurrentCommands).toBe(8);
+		expect(cfg.infoCacheTtlMs).toBe(1500);
+		expect(cfg.authFailMax).toBe(12);
+	});
+
+	test('lee ADB_READ_ONLY, límites de backup, concurrencia y caches', () => {
+		const cfg = loadConfig(
+			{
+				ADB_READ_ONLY: '1',
+				ADB_MAX_BACKUP_MB: '999999',
+				ADB_BACKUP_TIMEOUT_MS: '1',
+				ADB_MAX_CONCURRENT_COMMANDS: '0',
+				ADB_INFO_TTL_MS: '-5',
+				ADB_QUERY_TTL_MS: '999999',
+				ADB_AUTH_FAIL_MAX: '-1',
+			},
+			'/tmp',
+		);
+		expect(cfg.readOnly).toBe(true);
+		expect(cfg.maxBackupBytes).toBe(16384 * 1024 * 1024);
+		expect(cfg.backupTimeoutMs).toBe(10_000);
+		expect(cfg.maxConcurrentCommands).toBe(1);
+		expect(cfg.infoCacheTtlMs).toBe(0);
+		expect(cfg.queryCacheTtlMs).toBe(60_000);
+		expect(cfg.authFailMax).toBe(0);
 	});
 
 	test('acota valores fuera de rango en vez de aceptar basura', () => {

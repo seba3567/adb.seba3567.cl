@@ -14,6 +14,9 @@ import type {
 	AdbDevice,
 	BatteryInfo,
 	BatteryStatus,
+	BootloaderInfo,
+	BootloaderState,
+	BrandingInfo,
 	DeviceState,
 	DisplayInfo,
 	PackageInfo,
@@ -424,4 +427,192 @@ export function parseConnectOutput(output: string): {
 			text.includes('refused') ||
 			text.includes('error'));
 	return { success: success && !(failure && !success), alreadyConnected };
+}
+
+type BrandRule = {
+	key: string;
+	name: string;
+	family: string | null;
+	match: RegExp;
+};
+
+// El orden importa: marcas que comparten matriz (Redmi/POCO -> Xiaomi,
+// iQOO -> vivo, ROG -> ASUS) se resuelven antes que la marca madre.
+const BRAND_RULES: BrandRule[] = [
+	{
+		key: 'redmi',
+		name: 'Redmi',
+		family: 'Xiaomi',
+		match: /\bredmi\b|redmi[_\s-]/i,
+	},
+	{
+		key: 'poco',
+		name: 'POCO',
+		family: 'Xiaomi',
+		match: /\bpoco\b|poco[_\s-]/i,
+	},
+	{
+		key: 'samsung',
+		name: 'Samsung',
+		family: 'Galaxy',
+		match: /samsung|sm-[a-z0-9]/i,
+	},
+	{ key: 'google', name: 'Google', family: 'Pixel', match: /google|pixel/i },
+	{
+		key: 'oneplus',
+		name: 'OnePlus',
+		family: 'OnePlus',
+		match: /oneplus|one_plus|\bop[a-z0-9]{4,}\b/i,
+	},
+	{
+		key: 'xiaomi',
+		name: 'Xiaomi',
+		family: 'Xiaomi',
+		match: /\bxiaomi\b|\bmi\b/i,
+	},
+	{ key: 'oppo', name: 'OPPO', family: 'OPPO', match: /\boppo\b/i },
+	{ key: 'realme', name: 'realme', family: 'realme', match: /\brealme\b/i },
+	{ key: 'vivo', name: 'vivo', family: 'vivo', match: /\bvivo\b|\biqoo\b/i },
+	{ key: 'honor', name: 'HONOR', family: 'HONOR', match: /\bhonor\b/i },
+	{ key: 'huawei', name: 'HUAWEI', family: 'HUAWEI', match: /\bhuawei\b/i },
+	{
+		key: 'motorola',
+		name: 'Motorola',
+		family: 'Moto',
+		match: /motorola|\bmoto\b/i,
+	},
+	{ key: 'nothing', name: 'Nothing', family: 'Phone', match: /\bnothing\b/i },
+	{ key: 'sony', name: 'Sony', family: 'Xperia', match: /\bsony\b|xperia/i },
+	{
+		key: 'asus',
+		name: 'ASUS',
+		family: 'ROG / Zenfone',
+		match: /\basus\b|zenfone|\brog\b/i,
+	},
+	{ key: 'lg', name: 'LG', family: 'LG', match: /\blg\b|lge/i },
+	{ key: 'htc', name: 'HTC', family: 'HTC', match: /\bhtc\b/i },
+	{
+		key: 'zte',
+		name: 'ZTE',
+		family: 'nubia / RedMagic',
+		match: /\bzte\b|\bnubia\b|redmagic/i,
+	},
+	{ key: 'tecno', name: 'TECNO', family: 'TECNO', match: /\btecno\b/i },
+	{ key: 'infinix', name: 'Infinix', family: 'Infinix', match: /\binfinix\b/i },
+	{ key: 'itel', name: 'itel', family: 'itel', match: /\bitel\b/i },
+	{
+		key: 'fairphone',
+		name: 'Fairphone',
+		family: 'Fairphone',
+		match: /\bfairphone\b/i,
+	},
+	{ key: 'meizu', name: 'MEIZU', family: 'MEIZU', match: /\bmeizu\b/i },
+	{ key: 'lenovo', name: 'Lenovo', family: 'Lenovo', match: /\blenovo\b/i },
+	{ key: 'sharp', name: 'Sharp', family: 'AQUOS', match: /\bsharp\b|aquos/i },
+	{ key: 'tcl', name: 'TCL', family: 'TCL', match: /\btcl\b|\balcatel\b/i },
+];
+
+/**
+ * Detecta la marca/branding del teléfono a partir de las propiedades
+ * `ro.product.*`. No inventa un logo oficial: devuelve una clave estable
+ * para que la UI muestre el tratamiento tipográfico de la marca.
+ */
+export function parseBranding(props: Record<string, string>): BrandingInfo {
+	const rawBrand =
+		props['ro.product.brand'] ??
+		props['ro.product.system.brand'] ??
+		props['ro.product.vendor.brand'] ??
+		null;
+	const manufacturer =
+		props['ro.product.manufacturer'] ??
+		props['ro.product.system.manufacturer'] ??
+		null;
+	const model = props['ro.product.model'] ?? null;
+	const haystack = [rawBrand, manufacturer, model, props['ro.build.product']]
+		.filter(Boolean)
+		.join(' ');
+	const rule = BRAND_RULES.find((candidate) => candidate.match.test(haystack));
+	if (rule) {
+		return {
+			key: rule.key,
+			name: rule.name,
+			family: rule.family,
+			manufacturer,
+			rawBrand,
+		};
+	}
+	const fallback = (rawBrand ?? manufacturer ?? 'Android').trim();
+	return {
+		key: 'generic',
+		name: fallback || 'Android',
+		family: null,
+		manufacturer,
+		rawBrand,
+	};
+}
+
+function boolFromProp(raw: string | undefined): boolean | null {
+	if (raw === undefined) return null;
+	const value = raw.trim().toLowerCase();
+	if (value === '1' || value === 'true' || value === 'yes') return true;
+	if (value === '0' || value === 'false' || value === 'no') return false;
+	return null;
+}
+
+/**
+ * Estado del bootloader a partir de las propiedades de verified boot.
+ *
+ * Prioridad: flash.locked / vbmeta.device_state son la fuente directa;
+ * verifiedbootstate (green = locked, orange = unlocked, yellow = custom
+ * key con bootloader bloqueado) queda como respaldo. Cualquier dispositivo
+ * sin evidencia se considera `unknown` y la UI mantiene AOSP bloqueado.
+ */
+export function parseBootloader(props: Record<string, string>): BootloaderInfo {
+	const verifiedBoot =
+		props['ro.boot.verifiedbootstate']?.trim().toLowerCase() ?? null;
+	const deviceState =
+		props['ro.boot.vbmeta.device_state']?.trim().toLowerCase() ?? null;
+	const unlockSupported = boolFromProp(props['ro.oem_unlock_supported']);
+	const unlockAllowed = boolFromProp(props['sys.oem_unlock_allowed']);
+
+	let state: BootloaderState = 'unknown';
+	let locked: boolean | null = null;
+	let evidence: string | null = null;
+
+	const flashLocked = boolFromProp(props['ro.boot.flash.locked']);
+	if (flashLocked !== null) {
+		locked = flashLocked;
+		state = flashLocked ? 'locked' : 'unlocked';
+		evidence = 'ro.boot.flash.locked';
+	} else if (deviceState === 'locked' || deviceState === 'unlocked') {
+		locked = deviceState === 'locked';
+		state = locked ? 'locked' : 'unlocked';
+		evidence = 'ro.boot.vbmeta.device_state';
+	} else if (
+		verifiedBoot === 'green' ||
+		verifiedBoot === 'orange' ||
+		verifiedBoot === 'yellow' ||
+		verifiedBoot === 'red'
+	) {
+		locked = verifiedBoot !== 'orange';
+		state = locked ? 'locked' : 'unlocked';
+		evidence = 'ro.boot.verifiedbootstate';
+	} else {
+		const lockState = props['ro.secureboot.lockstate']?.trim().toLowerCase();
+		if (lockState === 'locked' || lockState === 'unlocked') {
+			locked = lockState === 'locked';
+			state = locked ? 'locked' : 'unlocked';
+			evidence = 'ro.secureboot.lockstate';
+		}
+	}
+
+	return {
+		state,
+		locked,
+		unlockSupported,
+		unlockAllowed,
+		verifiedBoot,
+		deviceState,
+		evidence,
+	};
 }

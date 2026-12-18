@@ -207,6 +207,25 @@ export class RateLimiter {
 		private readonly max: number,
 	) {}
 
+	/** Consulta si la clave ya agotó su cupo, sin incrementar el contador. */
+	blocked(key: string, now = Date.now()): RateLimitDecision {
+		if (this.max <= 0) {
+			return { allowed: true, retryAfterSec: 0, remaining: 0 };
+		}
+		const bucket = this.buckets.get(key);
+		if (!bucket || bucket.resetAt <= now) {
+			return { allowed: true, retryAfterSec: 0, remaining: this.max };
+		}
+		const allowed = bucket.count < this.max;
+		return {
+			allowed,
+			retryAfterSec: allowed
+				? 0
+				: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
+			remaining: Math.max(0, this.max - bucket.count),
+		};
+	}
+
 	check(key: string, now = Date.now()): RateLimitDecision {
 		if (this.max <= 0) {
 			return { allowed: true, retryAfterSec: 0, remaining: 0 };
