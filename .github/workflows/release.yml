@@ -30,9 +30,17 @@ jobs:
           bun run wasm:build
           cp crates/logcat-core/target/wasm32-unknown-unknown/release/logcat_core.wasm logcat_core.wasm
           sha256sum logcat_core.wasm > logcat_core.wasm.sha256
+      # GHCR: si el repo tiene el secret GHCR_TOKEN (PAT con write:packages) se
+      # usa ese; si no, se intenta con GITHUB_TOKEN. Algunas cuentas tienen la
+      # publicación de paquetes restringida, así que un fallo de push no debe
+      # impedir el release ni el asset WASM.
       - name: Login to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          DEFAULT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "${GHCR_TOKEN:-$DEFAULT_TOKEN}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
       - name: Build and push Docker image
+        continue-on-error: true
         run: |
           IMAGE=ghcr.io/seba3567/adb-daemon
           docker build -t "$IMAGE:${GITHUB_REF_NAME}" -t "$IMAGE:latest" .
