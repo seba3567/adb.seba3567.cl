@@ -27,6 +27,7 @@ jobs:
         run: bun run check && bun run format:check && bun test && bun run wasm:fmt && bun run wasm:clippy && bun run wasm:test
       - name: Build WASM release asset
         run: |
+          bun run wasm:build
           cp crates/logcat-core/target/wasm32-unknown-unknown/release/logcat_core.wasm logcat_core.wasm
           sha256sum logcat_core.wasm > logcat_core.wasm.sha256
       - name: Login to GHCR
