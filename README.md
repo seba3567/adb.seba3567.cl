@@ -14,6 +14,7 @@ This package is **standalone and self-contained**: it has no imports outside `sr
 - **Control endpoints**: shell (argv-safe, never a host shell), reboot, TCP/IP mode, package actions (force-stop, clear, uninstall), APK install.
 - **Wireless ADB**: `connect`, `pair`, `disconnect`, `tcpip` with host/port/code validation.
 - **Logcat streaming** over chunked `text/plain`, with `X-Accel-Buffering: no`, tag/level/tail filters and concurrent-stream cap.
+- **Rust/WASM logcat engine** (`crates/logcat-core`, `no_std`): parsing, ring buffer (4,000 entries), filters, stats and virtualized window pagination run in a WebAssembly sandbox on the client. No remote code is executed.
 - **Processes & packages** parsers tolerant to toybox/toolbox variations.
 - **Optional AOSP catalog** (`ADB_AOSP_URL`) with durable stale-while-revalidate cache and bundled fallback.
 - **Optional static serving** for a built SPA frontend (`ADB_STATIC_DIR`), with precompressed `.br`/`.gz`, ETag/304, cache policy and security headers.
@@ -165,6 +166,22 @@ This daemon can execute shell commands on connected Android devices and install 
 - Static server blocks path traversal, serves precompressed variants with encoding-aware ETags and sets hardened headers.
 
 See [SECURITY.md](./SECURITY.md) for reporting and deployment checklist.
+
+## Logcat Rust/WASM engine (`crates/logcat-core`)
+
+`crates/logcat-core` is the `no_std` Rust engine used by the ADB Workbench logcat UI:
+
+- Reassembles partial lines from raw UTF-8 stream chunks, parses Android `threadtime` lines, appends continuation lines (stack traces), keeps a 4,000-entry fixed ring buffer, applies level/tag/query filters and returns paged JSON with counters/histogram.
+- Computes the virtualized window (`render_window`: follow-tail / scroll / overscan / limits) inside Rust; the frontend only supplies the visible row count and draws DOM rows.
+- Builds with `opt-level = "z"`, LTO, `strip`, `panic = "abort"` (~12 KB wasm). No heap allocator; state lives in fixed static buffers.
+- ABI (no wasm-bindgen): `input_ptr`, `input_cap`, `push_chunk`, `set_filter(min, tagLen, queryLen)` (reads filters from the input buffer, no raw pointers), `render_page`, `render_window`, `clear`, `last_len`, `entry_count`, `memory`.
+
+**Security / execution model:** the WASM module is loaded and executed **client-side inside the browser's WebAssembly sandbox** (`/wasm/logcat_core.wasm` served from the same origin). It does not execute remote code and has no network, filesystem or process access. The daemon only streams `adb logcat` text from localhost over its own API.
+
+```sh
+bun run wasm:test   # cargo test del motor
+bun run wasm:build  # target wasm32-unknown-unknown (crates/logcat-core)
+```
 
 ## Performance notes
 

@@ -1,0 +1,16 @@
+[package]
+name = "logcat-core"
+version = "0.2.0"
+edition = "2021"
+description = "Rust/WASM engine for adb.seba3567.cl: logcat parsing, ring buffer, filtering and paged JSON output."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+strip = true
+codegen-units = 1

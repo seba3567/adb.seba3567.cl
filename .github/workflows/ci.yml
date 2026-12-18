@@ -13,6 +13,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - name: Install
         run: bun install --frozen-lockfile
       - name: Typecheck
@@ -21,3 +24,7 @@ jobs:
         run: bun test
       - name: Lint
         run: bun run lint
+      - name: Rust/WASM tests
+        run: cargo test --manifest-path crates/logcat-core/Cargo.toml --locked
+      - name: Build Rust/WASM
+        run: cargo build --release --target wasm32-unknown-unknown --manifest-path crates/logcat-core/Cargo.toml --locked
