@@ -1,0 +1,49 @@
+{
+	"name": "adb-workbench-daemon",
+	"version": "0.2.0",
+	"description": "Self-hosted Android Debug Bridge daemon: device inspection, shell, packages, screenshots, logcat streaming, AOSP catalog proxy and static frontend serving over HTTP.",
+	"license": "MIT",
+	"type": "module",
+	"private": false,
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/seba3567/adb.seba3567.cl.git"
+	},
+	"homepage": "https://github.com/seba3567/adb.seba3567.cl#readme",
+	"bugs": {
+		"url": "https://github.com/seba3567/adb.seba3567.cl/issues"
+	},
+	"engines": {
+		"bun": ">=1.4.0"
+	},
+	"bin": {
+		"adb-daemon": "./src/cli.ts"
+	},
+	"exports": {
+		".": "./src/index.ts",
+		"./server": "./src/server.ts",
+		"./types": "./src/types.ts"
+	},
+	"files": [
+		"src",
+		"README.md",
+		"SECURITY.md",
+		"LICENSE",
+		".env.example"
+	],
+	"scripts": {
+		"start": "bun run src/cli.ts",
+		"dev": "bun --watch src/cli.ts",
+		"test": "bun test",
+		"check": "tsgo --noEmit -p tsconfig.json && biome check src",
+		"lint": "biome check src"
+	},
+	"dependencies": {
+		"js-yaml": "5.6.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.11",
+		"@types/bun": "1.4.5",
+		"@typescript/native-preview": "7.0.0-dev.20260707.2"
+	}
+}
