@@ -23,7 +23,7 @@ type CliArgs = {
 	version: boolean;
 };
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 
 function parseArgs(argv: string[]): CliArgs {
 	const args: CliArgs = {
