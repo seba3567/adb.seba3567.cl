@@ -1,4 +1,4 @@
-FROM oven/bun:1.4-slim
+FROM oven/bun:1.5-slim
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends adb ca-certificates \
